@@ -30,6 +30,13 @@ esphome:
             id(wc_paused) = true;
             ESP_LOGW("wc", "Reboot during a water change — paused. Press Continue to resume.");
           }
+          // Still in a leak lockout from before the restart: hold everything
+          // off now rather than waiting for the first control-loop tick.
+          if (id(leak_tripped)) {
+            id(AC_1).turn_off(); id(AC_2).turn_off(); id(AC_3).turn_off(); id(AC_4).turn_off();
+            id(dc_out3).turn_off(); id(dc_out5).turn_off(); id(dc_out6).turn_off();
+            ESP_LOGW("leak", "Restarted during a leak lockout — all outputs off. Press Reset Leak.");
+          }
           // Publish the running firmware version once (sensor is update_interval: never).
           id(fw_version).publish_state(ESPHOME_PROJECT_VERSION);
 esp32:
@@ -492,6 +499,31 @@ globals:
     type: bool
     restore_value: false
     initial_value: 'false'
+  # In-flight dose bookkeeping, indexed by doser number (3–8). A dose's full
+  # volume is taken off Dose Remaining when it starts; if it is cut short
+  # (Stop Now, a flush, a new dose, or a leak trip) the unrun part is given
+  # back using its end time and rate. dose_end_ms = 0 means no dose running.
+  - id: dose_end_ms
+    type: 'std::array<uint32_t, 9>'
+    restore_value: false
+  - id: dose_run_rate
+    type: 'std::array<float, 9>'
+    restore_value: false
+  # ---- Leak lockout ----
+  # leak_tripped latches when the leak detector reads wet: every AC and DC
+  # output is held off until "Reset Leak" is pressed. Saved to flash so a power
+  # cut during a leak can't restart pumps. Water change, reservoir fill and ATO
+  # fill are held (not cancelled) and carry on from where they were after the
+  # reset. leak_armed_ms: millis() before which the detector can't trip again
+  # (now + 3 s on a reset; 0 = no cooldown running).
+  - id: leak_tripped
+    type: bool
+    restore_value: true
+    initial_value: 'false'
+  - id: leak_armed_ms
+    type: uint32_t
+    restore_value: false
+    initial_value: '0'
 number:
   - platform: template
     id: ato_max_runtime
@@ -565,7 +597,7 @@ number:
     initial_value: 5
     min_value: 0
     max_value: 500
-    step: 0.5
+    step: 0.001
     unit_of_measurement: mL
     mode: box
   - platform: template
@@ -577,7 +609,7 @@ number:
     initial_value: 5
     min_value: 0
     max_value: 500
-    step: 0.5
+    step: 0.001
     unit_of_measurement: mL
     mode: box
   - platform: template
@@ -589,7 +621,7 @@ number:
     initial_value: 5
     min_value: 0
     max_value: 500
-    step: 0.5
+    step: 0.001
     unit_of_measurement: mL
     mode: box
   - platform: template
@@ -601,7 +633,7 @@ number:
     initial_value: 5
     min_value: 0
     max_value: 500
-    step: 0.5
+    step: 0.001
     unit_of_measurement: mL
     mode: box
   - platform: template
@@ -613,7 +645,7 @@ number:
     initial_value: 5
     min_value: 0
     max_value: 500
-    step: 0.5
+    step: 0.001
     unit_of_measurement: mL
     mode: box
   - platform: template
@@ -625,86 +657,86 @@ number:
     initial_value: 5
     min_value: 0
     max_value: 500
-    step: 0.5
+    step: 0.001
     unit_of_measurement: mL
     mode: box
   # ---- Per-doser calibration mL/s — tucked in Calibration group ----
   - platform: template
     id: dose_rate_3
-    name: "Doser 3 Rate (mL/s)"
+    name: "Doser 3 Rate (mL⁄s)"
     web_server: {sorting_group_id: grp_doser3, sorting_weight: 60}
     optimistic: true
     restore_value: true
     initial_value: 1.6
-    min_value: 0.05
+    min_value: 0.001
     max_value: 20
-    step: 0.05
+    step: 0.001
     unit_of_measurement: mL/s
     mode: box
   - platform: template
     id: dose_rate_4
-    name: "Doser 4 Rate (mL/s)"
+    name: "Doser 4 Rate (mL⁄s)"
     web_server: {sorting_group_id: grp_doser4, sorting_weight: 60}
     optimistic: true
     restore_value: true
     initial_value: 1.6
-    min_value: 0.05
+    min_value: 0.001
     max_value: 20
-    step: 0.05
+    step: 0.001
     unit_of_measurement: mL/s
     mode: box
   - platform: template
     id: dose_rate_5
-    name: "Doser 5 Rate (mL/s)"
+    name: "Doser 5 Rate (mL⁄s)"
     web_server: {sorting_group_id: grp_doser5, sorting_weight: 60}
     optimistic: true
     restore_value: true
     initial_value: 1.6
-    min_value: 0.05
+    min_value: 0.001
     max_value: 20
-    step: 0.05
+    step: 0.001
     unit_of_measurement: mL/s
     mode: box
   - platform: template
     id: dose_rate_6
-    name: "Doser 6 Rate (mL/s)"
+    name: "Doser 6 Rate (mL⁄s)"
     web_server: {sorting_group_id: grp_doser6, sorting_weight: 60}
     optimistic: true
     restore_value: true
     initial_value: 1.6
-    min_value: 0.05
+    min_value: 0.001
     max_value: 20
-    step: 0.05
+    step: 0.001
     unit_of_measurement: mL/s
     mode: box
   - platform: template
     id: dose_rate_7
-    name: "Doser 7 Rate (mL/s)"
+    name: "Doser 7 Rate (mL⁄s)"
     web_server: {sorting_group_id: grp_doser7, sorting_weight: 60}
     optimistic: true
     restore_value: true
     initial_value: 1.6
-    min_value: 0.05
+    min_value: 0.001
     max_value: 20
-    step: 0.05
+    step: 0.001
     unit_of_measurement: mL/s
     mode: box
   - platform: template
     id: dose_rate_8
-    name: "Doser 8 Rate (mL/s)"
+    name: "Doser 8 Rate (mL⁄s)"
     web_server: {sorting_group_id: grp_doser8, sorting_weight: 60}
     optimistic: true
     restore_value: true
     initial_value: 1.6
-    min_value: 0.05
+    min_value: 0.001
     max_value: 20
-    step: 0.05
+    step: 0.001
     unit_of_measurement: mL/s
     mode: box
   # ---- Per-doser fixed-time run (line flushing / rate calibration) ----
   - platform: template
     id: flush_seconds_3
-    name: "Doser 3 Flush/Cal Seconds"
+    name: "Doser 3 Flush⁄Cal Seconds"
     web_server: {sorting_group_id: grp_doser3, sorting_weight: 70}
     optimistic: true
     restore_value: true
@@ -716,7 +748,7 @@ number:
     mode: box
   - platform: template
     id: flush_seconds_4
-    name: "Doser 4 Flush/Cal Seconds"
+    name: "Doser 4 Flush⁄Cal Seconds"
     web_server: {sorting_group_id: grp_doser4, sorting_weight: 70}
     optimistic: true
     restore_value: true
@@ -728,7 +760,7 @@ number:
     mode: box
   - platform: template
     id: flush_seconds_5
-    name: "Doser 5 Flush/Cal Seconds"
+    name: "Doser 5 Flush⁄Cal Seconds"
     web_server: {sorting_group_id: grp_doser5, sorting_weight: 70}
     optimistic: true
     restore_value: true
@@ -740,7 +772,7 @@ number:
     mode: box
   - platform: template
     id: flush_seconds_6
-    name: "Doser 6 Flush/Cal Seconds"
+    name: "Doser 6 Flush⁄Cal Seconds"
     web_server: {sorting_group_id: grp_doser6, sorting_weight: 70}
     optimistic: true
     restore_value: true
@@ -752,7 +784,7 @@ number:
     mode: box
   - platform: template
     id: flush_seconds_7
-    name: "Doser 7 Flush/Cal Seconds"
+    name: "Doser 7 Flush⁄Cal Seconds"
     web_server: {sorting_group_id: grp_doser7, sorting_weight: 70}
     optimistic: true
     restore_value: true
@@ -764,7 +796,7 @@ number:
     mode: box
   - platform: template
     id: flush_seconds_8
-    name: "Doser 8 Flush/Cal Seconds"
+    name: "Doser 8 Flush⁄Cal Seconds"
     web_server: {sorting_group_id: grp_doser8, sorting_weight: 70}
     optimistic: true
     restore_value: true
@@ -773,6 +805,156 @@ number:
     max_value: 60
     step: 1
     unit_of_measurement: s
+    mode: box
+  # ---- Per-doser container tracking ----
+  # Refill Volume: how much a full container holds. Dose Remaining: what is
+  # left, reduced by every dose (scheduled or Dose Now) and reset to the
+  # Refill Volume by the Refill Dose button. Remaining can also be typed in
+  # to correct it. Both are saved to flash, so they survive a restart; the
+  # remaining value is synced to flash right after each dose.
+  - platform: template
+    id: dose_refill_3
+    name: "Doser 3 Refill Volume"
+    web_server: {sorting_group_id: grp_doser3, sorting_weight: 22}
+    optimistic: true
+    restore_value: true
+    initial_value: 500
+    min_value: 0
+    max_value: 20000
+    step: 0.001
+    unit_of_measurement: mL
+    mode: box
+  - platform: template
+    id: dose_remaining_3
+    name: "Doser 3 Dose Remaining"
+    web_server: {sorting_group_id: grp_doser3, sorting_weight: 24}
+    optimistic: true
+    restore_value: true
+    initial_value: 0
+    min_value: 0
+    max_value: 20000
+    step: 0.001
+    unit_of_measurement: mL
+    mode: box
+  - platform: template
+    id: dose_refill_4
+    name: "Doser 4 Refill Volume"
+    web_server: {sorting_group_id: grp_doser4, sorting_weight: 22}
+    optimistic: true
+    restore_value: true
+    initial_value: 500
+    min_value: 0
+    max_value: 20000
+    step: 0.001
+    unit_of_measurement: mL
+    mode: box
+  - platform: template
+    id: dose_remaining_4
+    name: "Doser 4 Dose Remaining"
+    web_server: {sorting_group_id: grp_doser4, sorting_weight: 24}
+    optimistic: true
+    restore_value: true
+    initial_value: 0
+    min_value: 0
+    max_value: 20000
+    step: 0.001
+    unit_of_measurement: mL
+    mode: box
+  - platform: template
+    id: dose_refill_5
+    name: "Doser 5 Refill Volume"
+    web_server: {sorting_group_id: grp_doser5, sorting_weight: 22}
+    optimistic: true
+    restore_value: true
+    initial_value: 500
+    min_value: 0
+    max_value: 20000
+    step: 0.001
+    unit_of_measurement: mL
+    mode: box
+  - platform: template
+    id: dose_remaining_5
+    name: "Doser 5 Dose Remaining"
+    web_server: {sorting_group_id: grp_doser5, sorting_weight: 24}
+    optimistic: true
+    restore_value: true
+    initial_value: 0
+    min_value: 0
+    max_value: 20000
+    step: 0.001
+    unit_of_measurement: mL
+    mode: box
+  - platform: template
+    id: dose_refill_6
+    name: "Doser 6 Refill Volume"
+    web_server: {sorting_group_id: grp_doser6, sorting_weight: 22}
+    optimistic: true
+    restore_value: true
+    initial_value: 500
+    min_value: 0
+    max_value: 20000
+    step: 0.001
+    unit_of_measurement: mL
+    mode: box
+  - platform: template
+    id: dose_remaining_6
+    name: "Doser 6 Dose Remaining"
+    web_server: {sorting_group_id: grp_doser6, sorting_weight: 24}
+    optimistic: true
+    restore_value: true
+    initial_value: 0
+    min_value: 0
+    max_value: 20000
+    step: 0.001
+    unit_of_measurement: mL
+    mode: box
+  - platform: template
+    id: dose_refill_7
+    name: "Doser 7 Refill Volume"
+    web_server: {sorting_group_id: grp_doser7, sorting_weight: 22}
+    optimistic: true
+    restore_value: true
+    initial_value: 500
+    min_value: 0
+    max_value: 20000
+    step: 0.001
+    unit_of_measurement: mL
+    mode: box
+  - platform: template
+    id: dose_remaining_7
+    name: "Doser 7 Dose Remaining"
+    web_server: {sorting_group_id: grp_doser7, sorting_weight: 24}
+    optimistic: true
+    restore_value: true
+    initial_value: 0
+    min_value: 0
+    max_value: 20000
+    step: 0.001
+    unit_of_measurement: mL
+    mode: box
+  - platform: template
+    id: dose_refill_8
+    name: "Doser 8 Refill Volume"
+    web_server: {sorting_group_id: grp_doser8, sorting_weight: 22}
+    optimistic: true
+    restore_value: true
+    initial_value: 500
+    min_value: 0
+    max_value: 20000
+    step: 0.001
+    unit_of_measurement: mL
+    mode: box
+  - platform: template
+    id: dose_remaining_8
+    name: "Doser 8 Dose Remaining"
+    web_server: {sorting_group_id: grp_doser8, sorting_weight: 24}
+    optimistic: true
+    restore_value: true
+    initial_value: 0
+    min_value: 0
+    max_value: 20000
+    step: 0.001
+    unit_of_measurement: mL
     mode: box
   # ---- Water change ----
   - platform: template
@@ -1473,6 +1655,22 @@ switch:
     web_server: {sorting_group_id: grp_settings, sorting_weight: 105}
     optimistic: true
     restore_mode: RESTORE_DEFAULT_ON
+  # Float enable. OFF = that float is ignored completely: every automation
+  # treats it as if its role were unset (it can't stop or start anything, and
+  # processes that need it — Reservoir Fill / ATO Fill — refuse to start). The
+  # chosen role is kept, so switching it back on restores the old behaviour.
+  - platform: template
+    id: float_1_enable
+    name: "Float 1 Enabled"
+    web_server: {sorting_group_id: grp_settings, sorting_weight: 108}
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_ON
+  - platform: template
+    id: float_2_enable
+    name: "Float 2 Enabled"
+    web_server: {sorting_group_id: grp_settings, sorting_weight: 118}
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_ON
   # Maintenance mode: while ON, each AC relay, CO2 (DC6) and the Cooling Fan
   # (DC5) is forced to its "Maintenance Action" setting, the ATO
   # top-up is suspended, and any water change (running, scheduled or started by
@@ -1527,6 +1725,24 @@ button:
                   - update.perform: {id: fw_update}
                 else:
                   - logger.log: "No firmware update available (already up to date)."
+  # Reset Leak: clear the leak lockout. Everything goes back to how it was
+  # before the leak on the next control tick (AC modes / manual states, CO2,
+  # fan, ATO, and any held water change / reservoir fill / ATO fill carry on).
+  # The detector is ignored for 3 s afterwards; if it is still wet after that,
+  # it trips again.
+  - platform: template
+    name: "Reset Leak"
+    id: btn_leak_reset
+    icon: "mdi:water-check"
+    web_server: {sorting_group_id: grp_status, sorting_weight: 42}
+    on_press:
+      - lambda: |-
+          if (!id(leak_tripped)) { ESP_LOGI("leak", "Reset ignored: no leak lockout"); return; }
+          id(leak_armed_ms) = millis() + 3000;
+          if (id(leak_armed_ms) == 0) id(leak_armed_ms) = 1;   // 0 means "no cooldown"
+          id(leak_tripped) = false;
+          global_preferences->sync();
+          ESP_LOGW("leak", "Leak lockout reset — normal control resumed (detector re-arms in 3 s)");
   # Press after fitting a freshly filled CO2 bottle: stores the current scale
   # reading (bottle + hardware) as the full weight for CO2 Remaining.
   - platform: template
@@ -1628,12 +1844,12 @@ button:
   # (1–60s). Used for flushing lines or timing output to calibrate mL/s.
   # Dosers 3 & 4 always run; 5–8 only run when the output is in Doser role.
   - platform: template
-    name: "Doser 3 Flush/Run"
+    name: "Doser 3 Flush⁄Run"
     web_server: {sorting_group_id: grp_doser3, sorting_weight: 80}
     on_press:
       - script.execute: {id: flush_doser, sw: 3}
   - platform: template
-    name: "Doser 4 Flush/Run"
+    name: "Doser 4 Flush⁄Run"
     web_server: {sorting_group_id: grp_doser4, sorting_weight: 80}
     on_press:
       - if:
@@ -1644,7 +1860,7 @@ button:
           else:
             - logger.log: "Doser 4 flush ignored: output in Refill Solenoid role"
   - platform: template
-    name: "Doser 5 Flush/Run"
+    name: "Doser 5 Flush⁄Run"
     web_server: {sorting_group_id: grp_doser5, sorting_weight: 80}
     on_press:
       - if:
@@ -1655,7 +1871,7 @@ button:
           else:
             - logger.log: "Doser 5 flush ignored: output not in Doser role"
   - platform: template
-    name: "Doser 6 Flush/Run"
+    name: "Doser 6 Flush⁄Run"
     web_server: {sorting_group_id: grp_doser6, sorting_weight: 80}
     on_press:
       - if:
@@ -1666,7 +1882,7 @@ button:
           else:
             - logger.log: "Doser 6 flush ignored: output not in Doser role"
   - platform: template
-    name: "Doser 7 Flush/Run"
+    name: "Doser 7 Flush⁄Run"
     web_server: {sorting_group_id: grp_doser7, sorting_weight: 80}
     on_press:
       - if:
@@ -1677,7 +1893,7 @@ button:
           else:
             - logger.log: "Doser 7 flush ignored: output in ATO role"
   - platform: template
-    name: "Doser 8 Flush/Run"
+    name: "Doser 8 Flush⁄Run"
     web_server: {sorting_group_id: grp_doser8, sorting_weight: 80}
     on_press:
       - if:
@@ -1720,6 +1936,62 @@ button:
     web_server: {sorting_group_id: grp_doser8, sorting_weight: 50}
     on_press:
       - script.execute: {id: stop_doser, sw: 8}
+  # Refill Dose: press after refilling a doser's container — sets Dose
+  # Remaining back to that doser's Refill Volume.
+  - platform: template
+    name: "Doser 3 Refill Dose"
+    web_server: {sorting_group_id: grp_doser3, sorting_weight: 26}
+    on_press:
+      - lambda: |-
+          float v = id(dose_refill_3).state;
+          id(dose_remaining_3).make_call().set_value(v).perform();
+          global_preferences->sync();
+          ESP_LOGI("dose", "Doser 3 refilled: %.3f mL remaining", v);
+  - platform: template
+    name: "Doser 4 Refill Dose"
+    web_server: {sorting_group_id: grp_doser4, sorting_weight: 26}
+    on_press:
+      - lambda: |-
+          float v = id(dose_refill_4).state;
+          id(dose_remaining_4).make_call().set_value(v).perform();
+          global_preferences->sync();
+          ESP_LOGI("dose", "Doser 4 refilled: %.3f mL remaining", v);
+  - platform: template
+    name: "Doser 5 Refill Dose"
+    web_server: {sorting_group_id: grp_doser5, sorting_weight: 26}
+    on_press:
+      - lambda: |-
+          float v = id(dose_refill_5).state;
+          id(dose_remaining_5).make_call().set_value(v).perform();
+          global_preferences->sync();
+          ESP_LOGI("dose", "Doser 5 refilled: %.3f mL remaining", v);
+  - platform: template
+    name: "Doser 6 Refill Dose"
+    web_server: {sorting_group_id: grp_doser6, sorting_weight: 26}
+    on_press:
+      - lambda: |-
+          float v = id(dose_refill_6).state;
+          id(dose_remaining_6).make_call().set_value(v).perform();
+          global_preferences->sync();
+          ESP_LOGI("dose", "Doser 6 refilled: %.3f mL remaining", v);
+  - platform: template
+    name: "Doser 7 Refill Dose"
+    web_server: {sorting_group_id: grp_doser7, sorting_weight: 26}
+    on_press:
+      - lambda: |-
+          float v = id(dose_refill_7).state;
+          id(dose_remaining_7).make_call().set_value(v).perform();
+          global_preferences->sync();
+          ESP_LOGI("dose", "Doser 7 refilled: %.3f mL remaining", v);
+  - platform: template
+    name: "Doser 8 Refill Dose"
+    web_server: {sorting_group_id: grp_doser8, sorting_weight: 26}
+    on_press:
+      - lambda: |-
+          float v = id(dose_refill_8).state;
+          id(dose_remaining_8).make_call().set_value(v).perform();
+          global_preferences->sync();
+          ESP_LOGI("dose", "Doser 8 refilled: %.3f mL remaining", v);
   # ---- Water change manual controls ----
   - platform: template
     name: "Water Change: Start Now"
@@ -1750,7 +2022,7 @@ button:
       - lambda: |-
           if (!id(wc_active)) { ESP_LOGI("wc", "Continue ignored: no change in progress"); return; }
           if (!id(wc_paused)) { ESP_LOGI("wc", "Continue ignored: change not stopped"); return; }
-          if (id(leak_sensor).state) { ESP_LOGW("wc", "Continue refused: leak still present"); return; }
+          if (id(leak_tripped) || id(leak_sensor).state) { ESP_LOGW("wc", "Continue refused: leak still present"); return; }
           id(wc_paused) = false;
           ESP_LOGI("wc", "Water change resumed");
   # Fill Only / Drain Only: run just one leg of the water change through the same
@@ -1760,7 +2032,7 @@ button:
     web_server: {sorting_group_id: grp_wc_settings, sorting_weight: 83}
     on_press:
       - lambda: |-
-          if (id(leak_sensor).state) { ESP_LOGW("wc", "Fill Only refused: leak detected"); return; }
+          if (id(leak_tripped) || id(leak_sensor).state) { ESP_LOGW("wc", "Fill Only refused: leak detected"); return; }
           if (id(wc_active) && !id(wc_paused)) { ESP_LOGW("wc", "Fill Only ignored: change already running"); return; }
           id(wc_drain_elapsed) = 0; id(wc_fill_elapsed) = 0; id(wc_delay_elapsed) = 0;
           id(wc_drain_done)   = true;    // skip drain
@@ -1776,7 +2048,7 @@ button:
     web_server: {sorting_group_id: grp_wc_settings, sorting_weight: 84}
     on_press:
       - lambda: |-
-          if (id(leak_sensor).state) { ESP_LOGW("wc", "Drain Only refused: leak detected"); return; }
+          if (id(leak_tripped) || id(leak_sensor).state) { ESP_LOGW("wc", "Drain Only refused: leak detected"); return; }
           if (id(wc_active) && !id(wc_paused)) { ESP_LOGW("wc", "Drain Only ignored: change already running"); return; }
           id(wc_drain_elapsed) = 0; id(wc_fill_elapsed) = 0; id(wc_delay_elapsed) = 0;
           id(wc_drain_done)   = false;   // run drain
@@ -1824,7 +2096,7 @@ button:
       - lambda: |-
           if (!id(rf_active)) { ESP_LOGI("rf", "Continue ignored: no reservoir fill in progress"); return; }
           if (!id(rf_paused)) { ESP_LOGI("rf", "Continue ignored: not stopped"); return; }
-          if (id(leak_sensor).state) { ESP_LOGW("rf", "Continue refused: leak still present"); return; }
+          if (id(leak_tripped) || id(leak_sensor).state) { ESP_LOGW("rf", "Continue refused: leak still present"); return; }
           id(rf_paused) = false;
           ESP_LOGI("rf", "Reservoir fill resumed");
   # Cancel = clear all reservoir-fill state (solenoid off) so it can be restarted.
@@ -1861,7 +2133,7 @@ button:
       - lambda: |-
           if (!id(as_active)) { ESP_LOGI("as", "Continue ignored: no ATO fill in progress"); return; }
           if (!id(as_paused)) { ESP_LOGI("as", "Continue ignored: not stopped"); return; }
-          if (id(leak_sensor).state) { ESP_LOGW("as", "Continue refused: leak still present"); return; }
+          if (id(leak_tripped) || id(leak_sensor).state) { ESP_LOGW("as", "Continue refused: leak still present"); return; }
           id(as_paused) = false;
           ESP_LOGI("as", "ATO fill resumed");
   # Cancel = clear all ATO-solenoid state (solenoid off) so it can be restarted.
@@ -1925,74 +2197,75 @@ button:
           id(ato_cap_latch) = false;
           ESP_LOGW("ato", "ATO cancelled and cleared — press Continue to re-enable");
 script:
-  # Single parameterised doser script. Computes run time = volume / rate,
-  # clamps to 300s, turns the matching output on then schedules its off.
-  # FIX #3: each doser schedules its OFF against its OWN switch component
-  # with a UNIQUE timeout key, so overlapping doses can't cancel each
-  # other's shutoff (previously all used dc_out3 + key "dose_off").
+  # Single parameterised doser script. Run time = volume / rate, worked out in
+  # milliseconds (rounded, not truncated) so 0.001 mL volumes and rates give a
+  # matching run time. Capped at 300 s. Turns the output on, then schedules its
+  # off against its OWN switch with a UNIQUE timeout key, so overlapping doses
+  # can't cancel each other's shutoff.
+  # The dosed volume is taken off Dose Remaining as the dose starts; if it is
+  # cut short, dose_settle gives back the part that didn't run.
   - id: run_doser
     parameters:
       sw: int
     then:
       - lambda: |-
+          if (id(leak_tripped)) { ESP_LOGW("dose", "Doser %d dose skipped: leak lockout", sw); return; }
           float vol = 0, rate = 1;
-          switch (sw) {
-            case 3: vol = id(dose_ml_3).state; rate = id(dose_rate_3).state; break;
-            case 4: vol = id(dose_ml_4).state; rate = id(dose_rate_4).state; break;
-            case 5: vol = id(dose_ml_5).state; rate = id(dose_rate_5).state; break;
-            case 6: vol = id(dose_ml_6).state; rate = id(dose_rate_6).state; break;
-            case 7: vol = id(dose_ml_7).state; rate = id(dose_rate_7).state; break;
-            case 8: vol = id(dose_ml_8).state; rate = id(dose_rate_8).state; break;
-          }
-          if (rate <= 0) rate = 1;
-          float secs = vol / rate;
-          if (secs > 300) secs = 300;   // hard safety cap
-          if (secs <= 0) return;
-          ESP_LOGI("dose", "Doser %d: %.1f mL @ %.2f mL/s = %.1fs", sw, vol, rate, secs);
           esphome::switch_::Switch *out = nullptr;
           switch (sw) {
-            case 3: out = id(dc_out3); break;
-            case 4: out = id(dc_out4); break;
-            case 5: out = id(dc_out5); break;
-            case 6: out = id(dc_out6); break;
-            case 7: out = id(dc_out7); break;
-            case 8: out = id(dc_out8); break;
+            case 3: vol = id(dose_ml_3).state; rate = id(dose_rate_3).state; out = id(dc_out3); break;
+            case 4: vol = id(dose_ml_4).state; rate = id(dose_rate_4).state; out = id(dc_out4); break;
+            case 5: vol = id(dose_ml_5).state; rate = id(dose_rate_5).state; out = id(dc_out5); break;
+            case 6: vol = id(dose_ml_6).state; rate = id(dose_rate_6).state; out = id(dc_out6); break;
+            case 7: vol = id(dose_ml_7).state; rate = id(dose_rate_7).state; out = id(dc_out7); break;
+            case 8: vol = id(dose_ml_8).state; rate = id(dose_rate_8).state; out = id(dc_out8); break;
           }
-          if (out == nullptr) return;
+          if (out == nullptr || isnan(vol) || vol <= 0) return;
+          if (isnan(rate) || rate <= 0) rate = 1;
+          double ms = (double) vol / (double) rate * 1000.0;
+          if (ms > 300000.0) {
+            ms = 300000.0;   // hard safety cap
+            ESP_LOGW("dose", "Doser %d: run time capped at 300 s (%.3f mL delivered, %.3f mL requested)",
+                     sw, rate * 300.0f, vol);
+          }
+          uint32_t run_ms = (uint32_t) lround(ms);
+          if (run_ms == 0) return;
+          float dosed = (float) (run_ms / 1000.0 * rate);
+          // A dose still running on this output is being replaced: credit back
+          // its unrun part before starting the new one.
+          id(dose_settle)->execute(sw);
+          ESP_LOGI("dose", "Doser %d: %.3f mL @ %.3f mL/s = %.3f s", sw, dosed, rate, run_ms / 1000.0f);
           out->turn_on();
-          auto f = [out]() { out->turn_off(); };
+          id(dose_end_ms)[sw] = millis() + run_ms;
+          id(dose_run_rate)[sw] = rate;
+          id(dose_adjust)->execute(sw, -dosed);
+          auto f = [out, sw]() { out->turn_off(); id(dose_end_ms)[sw] = 0; };
           std::string key = "dose_off_" + std::to_string(sw);
-          App.scheduler.set_timeout((Component*)out, key.c_str(), (uint32_t)(secs * 1000), f);
+          App.scheduler.set_timeout((Component*)out, key.c_str(), run_ms, f);
   # Fixed-time doser run for flushing / calibration. Runs the matching output
   # for exactly that doser's own Flush/Cal Seconds (clamped 1–60), then off.
   # Shares the per-output "dose_off_<sw>" timeout key so it and a normal dose
-  # can never leave an output stuck on.
+  # can never leave an output stuck on. Not counted against Dose Remaining.
   - id: flush_doser
     parameters:
       sw: int
     then:
       - lambda: |-
+          if (id(leak_tripped)) { ESP_LOGW("flush", "Doser %d flush refused: leak lockout", sw); return; }
           float secs = 10;
-          switch (sw) {
-            case 3: secs = id(flush_seconds_3).state; break;
-            case 4: secs = id(flush_seconds_4).state; break;
-            case 5: secs = id(flush_seconds_5).state; break;
-            case 6: secs = id(flush_seconds_6).state; break;
-            case 7: secs = id(flush_seconds_7).state; break;
-            case 8: secs = id(flush_seconds_8).state; break;
-          }
-          if (secs < 1) secs = 1;
-          if (secs > 60) secs = 60;
           esphome::switch_::Switch *out = nullptr;
           switch (sw) {
-            case 3: out = id(dc_out3); break;
-            case 4: out = id(dc_out4); break;
-            case 5: out = id(dc_out5); break;
-            case 6: out = id(dc_out6); break;
-            case 7: out = id(dc_out7); break;
-            case 8: out = id(dc_out8); break;
+            case 3: secs = id(flush_seconds_3).state; out = id(dc_out3); break;
+            case 4: secs = id(flush_seconds_4).state; out = id(dc_out4); break;
+            case 5: secs = id(flush_seconds_5).state; out = id(dc_out5); break;
+            case 6: secs = id(flush_seconds_6).state; out = id(dc_out6); break;
+            case 7: secs = id(flush_seconds_7).state; out = id(dc_out7); break;
+            case 8: secs = id(flush_seconds_8).state; out = id(dc_out8); break;
           }
           if (out == nullptr) return;
+          if (secs < 1) secs = 1;
+          if (secs > 60) secs = 60;
+          id(dose_settle)->execute(sw);   // a dose this replaces: credit back the unrun part
           ESP_LOGI("flush", "Doser %d: fixed run %.0fs", sw, secs);
           out->turn_on();
           auto f = [out]() { out->turn_off(); };
@@ -2017,7 +2290,80 @@ script:
           std::string key = "dose_off_" + std::to_string(sw);
           App.scheduler.cancel_timeout((Component*)out, key.c_str());
           out->turn_off();
-          ESP_LOGI("dose", "Doser %d stopped manually", sw);
+          id(dose_settle)->execute(sw);
+          ESP_LOGI("dose", "Doser %d stopped", sw);
+  # Add delta mL (negative = dosed) to a doser's Dose Remaining, clamped at 0,
+  # and push it to flash straight away so a restart can't lose it.
+  - id: dose_adjust
+    parameters:
+      sw: int
+      delta: float
+    then:
+      - lambda: |-
+          esphome::number::Number *rem = nullptr;
+          switch (sw) {
+            case 3: rem = id(dose_remaining_3); break;
+            case 4: rem = id(dose_remaining_4); break;
+            case 5: rem = id(dose_remaining_5); break;
+            case 6: rem = id(dose_remaining_6); break;
+            case 7: rem = id(dose_remaining_7); break;
+            case 8: rem = id(dose_remaining_8); break;
+          }
+          if (rem == nullptr) return;
+          float cur = isnan(rem->state) ? 0.0f : rem->state;
+          float v = cur + delta;
+          if (v < 0.0f) {
+            ESP_LOGW("dose", "Doser %d: Dose Remaining ran out (%.3f mL short) — refill and press Refill Dose", sw, -v);
+            v = 0.0f;
+          }
+          float vmax = rem->traits.get_max_value();
+          if (v > vmax) v = vmax;
+          v = roundf(v * 1000.0f) / 1000.0f;   // keep it to 3 decimal places
+          rem->make_call().set_value(v).perform();
+          global_preferences->sync();
+          ESP_LOGI("dose", "Doser %d: %.3f mL remaining", sw, v);
+  # If a dose is still running on this output, credit back the part that won't
+  # now be delivered, and mark it finished. Safe to call when nothing is running.
+  - id: dose_settle
+    parameters:
+      sw: int
+    then:
+      - lambda: |-
+          uint32_t end = id(dose_end_ms)[sw];
+          if (end == 0) return;
+          id(dose_end_ms)[sw] = 0;
+          int32_t left_ms = (int32_t) (end - millis());
+          if (left_ms <= 0) return;
+          float refund = left_ms / 1000.0f * id(dose_run_rate)[sw];
+          ESP_LOGI("dose", "Doser %d: dose cut short, %.3f mL not delivered", sw, refund);
+          id(dose_adjust)->execute(sw, refund);
+  # Leak trip. Latches the lockout and switches every AC and DC output off at
+  # once, cancelling any dose or flush in progress. Ignored while already
+  # tripped, while the detector is dry, and for 3 s after Reset Leak.
+  # Called from the detector's on_press (immediate) and every control tick (so
+  # a leak still present when the 3 s cooldown ends trips it again).
+  - id: leak_check
+    then:
+      - lambda: |-
+          // Post-reset cooldown. Cleared (set to 0) as soon as it has passed, so
+          // the comparison can't misfire when millis() wraps weeks later.
+          if (id(leak_armed_ms) != 0) {
+            if ((int32_t) (millis() - id(leak_armed_ms)) < 0) return;
+            id(leak_armed_ms) = 0;
+          }
+          if (id(leak_tripped)) return;
+          if (!id(leak_sensor).state) return;
+          id(leak_tripped) = true;
+          global_preferences->sync();
+          for (int sw = 3; sw <= 8; sw++) id(stop_doser)->execute(sw);
+          id(AC_1).turn_off(); id(AC_2).turn_off(); id(AC_3).turn_off(); id(AC_4).turn_off();
+          id(dc_out1).turn_off(); id(dc_out2).turn_off();
+          id(dc_out5).turn_off(); id(dc_out6).turn_off(); id(dc_out7).turn_off();
+          id(ato_running) = false;
+          // Record the relays as loop-set OFF, so the control loop can't read this
+          // as the user switching a Manual-mode outlet off.
+          id(ac1_cmd) = 0; id(ac2_cmd) = 0; id(ac3_cmd) = 0; id(ac4_cmd) = 0;
+          ESP_LOGE("leak", "LEAK DETECTED — all AC and DC outputs switched off. Press Reset Leak to resume.");
   # ===== Water change: begin a run =====
   # The actual drain/fill sequencing lives in the 1s control loop (a persisted
   # state machine) so it can be stopped, continued, and survive a reboot. This
@@ -2025,7 +2371,7 @@ script:
   - id: wc_begin
     then:
       - lambda: |-
-          if (id(leak_sensor).state) { ESP_LOGW("wc", "Start refused: leak detected"); return; }
+          if (id(leak_tripped) || id(leak_sensor).state) { ESP_LOGW("wc", "Start refused: leak detected"); return; }
           if (id(wc_active) && !id(wc_paused)) { ESP_LOGW("wc", "Start ignored: already running"); return; }
           id(wc_drain_elapsed) = 0;
           id(wc_fill_elapsed)  = 0;
@@ -2045,13 +2391,13 @@ script:
   - id: rf_begin
     then:
       - lambda: |-
-          if (id(float_2_role).current_option() != "Reservoir Full") {
-            ESP_LOGW("rf", "Start refused: Float 2 is not set to Reservoir Full"); return;
+          if ((id(float_2_enable).state ? id(float_2_role).current_option() : std::string("Disabled")) != "Reservoir Full") {
+            ESP_LOGW("rf", "Start refused: Float 2 is disabled or not set to Reservoir Full"); return;
           }
           if (id(dc_4_role).current_option() != "Refill Solenoid") {
             ESP_LOGW("rf", "Start refused: DC4 is not set to Refill Solenoid"); return;
           }
-          if (id(leak_sensor).state) {
+          if (id(leak_tripped) || id(leak_sensor).state) {
             ESP_LOGW("rf", "Start refused: leak detected"); return;
           }
           if (id(rf_active) && !id(rf_paused)) {
@@ -2070,10 +2416,10 @@ script:
           if (id(dc_8_role).current_option() != "ATO Fill") {
             ESP_LOGW("as", "Start refused: DC8 is not set to ATO Fill"); return;
           }
-          if (id(float_1_role).current_option() != "ATO Full") {
-            ESP_LOGW("as", "Start refused: Float 1 is not set to ATO Full"); return;
+          if ((id(float_1_enable).state ? id(float_1_role).current_option() : std::string("Disabled")) != "ATO Full") {
+            ESP_LOGW("as", "Start refused: Float 1 is disabled or not set to ATO Full"); return;
           }
-          if (id(leak_sensor).state) {
+          if (id(leak_tripped) || id(leak_sensor).state) {
             ESP_LOGW("as", "Start refused: leak detected"); return;
           }
           if (id(as_active) && !id(as_paused)) {
@@ -2169,6 +2515,10 @@ binary_sensor:
     filters:
       - delayed_on: 200ms
       - delayed_off: 2s
+    # Trip the leak lockout the moment the (debounced) detector reads wet,
+    # rather than waiting for the next 1 s control tick.
+    on_press:
+      - script.execute: leak_check
   # ---- Level inputs ----
   # CONVENTION: every level input reads OFF when its condition is fulfilled, ON
   # when it is not — AND a disconnected input must also read OFF, so a broken or
@@ -2335,7 +2685,7 @@ text_sensor:
     lambda: 'return {ESPHOME_PROJECT_VERSION};'
   # Current ESP date/time (from system clock; SNTP or the DS3231 RTC).
   - platform: template
-    name: "Date / Time"
+    name: "Date ⁄ Time"
     id: esp_datetime
     web_server: {sorting_group_id: grp_status, sorting_weight: 5}
     update_interval: 1s
@@ -2343,6 +2693,17 @@ text_sensor:
       auto t = id(sntp_time).now();
       if (!t.is_valid()) return std::string("no time");
       return t.strftime("%Y-%m-%d %H:%M:%S");
+  # Leak lockout state, shown under the Leak Detector reading.
+  - platform: template
+    name: "Leak Status"
+    id: leak_status
+    icon: "mdi:water-alert"
+    web_server: {sorting_group_id: grp_status, sorting_weight: 41}
+    update_interval: 1s
+    lambda: |-
+      if (id(leak_tripped)) return std::string("LEAK — all outputs off. Press Reset Leak");
+      if (id(leak_armed_ms) != 0) return std::string("re-arming (3 s cooldown)");
+      return std::string("OK");
   # ---- Doser name headings ----
   # Shows that doser's DC label at the top of its group. For channels that share
   # the output with another function, the name only appears when the channel is
@@ -2400,13 +2761,13 @@ text_sensor:
     id: float_1_role_display
     web_server: {sorting_group_id: grp_status, sorting_weight: 49}
     update_interval: 5s
-    lambda: 'return id(float_1_role).current_option();'
+    lambda: 'return (id(float_1_enable).state ? id(float_1_role).current_option() : std::string("Disabled"));'
   - platform: template
     name: "Float 2 Role"
     id: float_2_role_display
     web_server: {sorting_group_id: grp_status, sorting_weight: 59}
     update_interval: 5s
-    lambda: 'return id(float_2_role).current_option();'
+    lambda: 'return (id(float_2_enable).state ? id(float_2_role).current_option() : std::string("Disabled"));'
   # Current water-change phase, why it's paused, and how long each phase has left.
   - platform: template
     name: "Water Change Status"
@@ -2416,11 +2777,12 @@ text_sensor:
     lambda: |-
       char buf[72];
       if (!id(wc_active)) return std::string("idle");
+      if (id(leak_tripped))
+        return std::string("held: leak detected — resumes after Reset Leak");
       if (id(wc_paused)) {
-        if (id(leak_sensor).state) return std::string("paused: leak detected");
-        if (id(float_1_role).current_option() == "Reservoir Empty" && !id(float_1).state)
+        if ((id(float_1_enable).state ? id(float_1_role).current_option() : std::string("Disabled")) == "Reservoir Empty" && !id(float_1).state)
           return std::string("paused: reservoir empty (float 1)");
-        if (id(float_2_role).current_option() == "Drainage Full" && !id(float_2).state)
+        if ((id(float_2_enable).state ? id(float_2_role).current_option() : std::string("Disabled")) == "Drainage Full" && !id(float_2).state)
           return std::string("paused: drainage full (float 2)");
         return std::string("paused by user — press Continue");
       }
@@ -2460,7 +2822,7 @@ text_sensor:
         case 0: return std::string("topping up");
         case 1: return std::string("idle: DC7 not in ATO role");
         case 2: return std::string("blocked: water change active");
-        case 3: return std::string("blocked: leak detected");
+        case 3: return std::string("blocked: leak detected — press Reset Leak");
         case 4: return std::string("blocked: tank water level (float 2)");
         case 5: return std::string("blocked: ATO source empty (float 1)");
         case 6: return std::string("stopped by user");
@@ -2535,15 +2897,22 @@ interval:
             id(heat_on) = false;
             id(cool_on) = false;
           }
-          // ===== Output overrides (maintenance / WC Action) =====
+          // ===== Leak lockout =====
+          // Trip here too (not just on the detector's on_press), so a leak still
+          // present when the 3 s post-reset cooldown ends trips it again.
+          id(leak_check)->execute();
+          bool leak = id(leak_tripped);   // latched until Reset Leak
+          // ===== Output overrides (leak / maintenance / WC Action) =====
           // Each output's final state is worked out first and written ONCE per
           // tick. Writing the normal state and then the override in the same
           // tick flipped the relay off-and-on every second (audible clicking).
-          // Maintenance wins; WC Action applies only to a running (not held) WC.
+          // A leak lockout beats everything (all off); then maintenance; WC
+          // Action applies only to a running (not held) WC.
           // Returns 1 = force on, 0 = force off, -1 = no override.
           bool maint_on = id(maintenance_mode).state;
-          bool wc_run   = id(wc_active) && !maint_on;
+          bool wc_run   = id(wc_active) && !maint_on && !leak;
           auto ov = [&](esphome::select::Select *maint_sel, esphome::select::Select *wc_sel) -> int {
+            if (leak) return 0;
             std::string a;
             if (maint_on && maint_sel != nullptr) a = maint_sel->current_option();
             else if (wc_run && wc_sel != nullptr) a = wc_sel->current_option();
@@ -2568,7 +2937,10 @@ interval:
                             esphome::select::Select *maint_sel, esphome::select::Select *wc_sel) {
             std::string m = mode_sel->current_option();
             bool is_man = (m == "Manual");
-            if (is_man) {
+            // During a leak lockout the relay is held off by the lockout, not
+            // the user, so don't record that as a manual change — Reset Leak
+            // then restores the manual state from before the leak.
+            if (is_man && !leak) {
               if (was_man == 0) {
                 manual = out->state;                      // just switched into Manual
               } else if (cmd != -1 && (int) out->state != cmd) {
@@ -2601,13 +2973,12 @@ interval:
           // ===== DC 5–8 role dispatch =====
           auto now = id(sntp_time).now();
           bool time_ok = now.is_valid();
-          bool leak = id(leak_sensor).state;   // ON = leak detected
           // ----- Float sensor role conditions -----
           // Polarity: EMPTY-type sensors read ON when water drops BELOW the level
           // (triggered = ON). FULL/MAX-type sensors read OFF when water REACHES the
           // level (triggered = OFF), same convention as the main water_level sensor.
-          std::string f1role = id(float_1_role).current_option();
-          std::string f2role = id(float_2_role).current_option();
+          std::string f1role = (id(float_1_enable).state ? id(float_1_role).current_option() : std::string("Disabled"));
+          std::string f2role = (id(float_2_enable).state ? id(float_2_role).current_option() : std::string("Disabled"));
           // All float conditions are TRUE when the input reads OFF (see convention
           // at the binary_sensor definitions). The pins are inverted, so an open
           // switch AND a disconnected one both read OFF — a failed or unplugged
@@ -2865,12 +3236,11 @@ interval:
             float maxfill = Rwc * Dwc * ((Rwc < 1.0f) ? 1.0f : 1.1f);
             bool sim = id(wc_simultaneous).state;
             // Auto-stop conditions — each pauses the change (resumable via
-            // Continue once cleared), same effect as pressing Stop.
+            // Continue once cleared), same effect as pressing Stop. A leak is
+            // NOT one of these: it holds the change (below) and Reset Leak
+            // lets it carry on from where it was.
             if (!id(wc_paused)) {
-              if (leak) {
-                id(wc_paused) = true;
-                ESP_LOGW("wc", "Water change stopped: leak detected");
-              } else if (reservoir_empty) {
+              if (reservoir_empty) {
                 id(wc_paused) = true;
                 ESP_LOGW("wc", "Water change stopped: reservoir empty (float 1)");
               } else if (drainage_full) {
@@ -2878,9 +3248,10 @@ interval:
                 ESP_LOGW("wc", "Water change stopped: drainage container full (float 2)");
               }
             }
-            if (id(wc_paused) || id(maintenance_mode).state) {
-              // Paused (needs Continue), or held for maintenance mode (resumes
-              // by itself, from where it left off, once maintenance is off).
+            if (id(wc_paused) || id(maintenance_mode).state || leak) {
+              // Paused (needs Continue), or held for maintenance mode / a leak
+              // lockout (resumes by itself, from where it left off, once
+              // maintenance is off / Reset Leak is pressed).
               id(dc_out1).turn_off();
               id(dc_out2).turn_off();
             } else {
@@ -2992,7 +3363,7 @@ interval:
           // ===== Reservoir fill state machine (1s tick) =====
           // Runs DC4 (Refill Solenoid) until the reservoir reads full (Float 2 in
           // "Reservoir Full" role, OFF = full) or Reservoir Fill Max Runtime. A
-          // leak pauses it (resumable); a role/config change aborts it.
+          // leak lockout holds it until Reset Leak; a role/config change aborts it.
           if (id(rf_active)) {
             bool rf_ok = (f2role == "Reservoir Full")
                       && (id(dc_4_role).current_option() == "Refill Solenoid");
@@ -3002,11 +3373,9 @@ interval:
               id(rf_paused) = false;
               id(rf_elapsed) = 0;
               ESP_LOGW("rf", "Reservoir fill aborted: Float 2 or DC4 role changed");
-            } else if (leak && !id(rf_paused)) {
-              id(rf_paused) = true;
-              id(dc_out4).turn_off();
-              ESP_LOGW("rf", "Reservoir fill stopped: leak detected");
-            } else if (id(rf_paused)) {
+            } else if (id(rf_paused) || leak) {
+              // Paused by user, or held by a leak lockout (carries on after
+              // Reset Leak).
               id(dc_out4).turn_off();
             } else {
               bool reservoir_full = !id(float_2).state;   // OFF = reservoir full
@@ -3040,7 +3409,7 @@ interval:
           // ===== ATO fill state machine (1s tick) =====
           // Requires Float 1 = ATO Full and DC8 = ATO Fill. Opens DC8 until
           // the ATO Full float reads full (OFF), the Tank Water Level float trips,
-          // or ATO Fill Max Runtime. A leak pauses it (resumable); it holds
+          // or ATO Fill Max Runtime. A leak lockout holds it until Reset Leak, and it holds
           // during a water change (auto-resumes); a role change aborts it.
           if (id(as_active)) {
             if (id(dc_8_role).current_option() != "ATO Fill" || f1role != "ATO Full") {
@@ -3049,12 +3418,9 @@ interval:
               id(as_paused) = false;
               id(as_elapsed) = 0;
               ESP_LOGW("as", "ATO fill aborted: DC8 or Float 1 role changed");
-            } else if (leak && !id(as_paused)) {
-              id(as_paused) = true;
-              id(dc_out8).turn_off();
-              ESP_LOGW("as", "ATO fill stopped: leak detected");
-            } else if (id(as_paused) || id(wc_active)) {
-              // Paused by user/leak, or held during a water change.
+            } else if (id(as_paused) || id(wc_active) || leak) {
+              // Paused by user, or held during a water change or a leak
+              // lockout (carries on after Reset Leak).
               id(dc_out8).turn_off();
             } else {
               // ATO Full float: OFF = level reached. Tank Water Level is an extra cutoff.
@@ -3085,6 +3451,19 @@ interval:
               set_out(id(dc_out6), false);
             if (id(dc_8_wc).current_option() == "Off")
               set_out(id(dc_out8), false);
+          }
+          // ===== Leak lockout backstop =====
+          // Everything above already stands down during a lockout. This catches
+          // anything else, e.g. an output switched on by hand, and holds every
+          // AC and DC output off. set_out only writes on a change, so outputs
+          // that are already off are left alone (no relay chatter).
+          if (leak) {
+            set_out(id(AC_1), false); set_out(id(AC_2), false);
+            set_out(id(AC_3), false); set_out(id(AC_4), false);
+            set_out(id(dc_out1), false); set_out(id(dc_out2), false);
+            set_out(id(dc_out3), false); set_out(id(dc_out4), false);
+            set_out(id(dc_out5), false); set_out(id(dc_out6), false);
+            set_out(id(dc_out7), false); set_out(id(dc_out8), false);
           }
           // Remember what the loop left each AC relay at, so a user toggle in
           // Manual mode can be told apart from the loop's own switching.
