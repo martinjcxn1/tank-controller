@@ -73,7 +73,7 @@ Outputs marked "Yes" have a Role setting in the **Settings** section. Changing t
 
 - **Tank temperature** — a waterproof probe in the tank or sump. Used for heating and cooling.
 - **Water level (optical sensor)** — mounted at your normal water line. Shown as **Top Up Needed** in the control panel: it switches on when evaporation has dropped the level far enough to need topping up.
-- **Leak detector** — placed on the floor or in the cabinet. If it gets wet, the controller stops all water movement.
+- **Leak detector** — placed on the floor or in the cabinet. If it gets wet, the controller switches off every mains outlet and every low-voltage output until you press **Reset Leak**. See section 11.
 - **Float 1 and Float 2** — two switches you assign to jobs such as "reservoir empty" or "drainage container full". See section 9.
 - **CO2 bottle scale** — optional load cell under the CO2 cylinder to show how much gas is left.
 
@@ -230,7 +230,7 @@ This line tells you exactly what the ATO is doing and, if it is not running, why
 | idle: tank full | Normal. Nothing to do |
 | idle: ATO disabled | ATO Enabled is switched off |
 | stopped by user | You pressed Stop or Cancel. Press Continue |
-| blocked: leak detected | A leak was found. Fix it before continuing |
+| blocked: leak detected — press Reset Leak | A leak was found. Fix it, then press Reset Leak |
 | blocked: water change active | Normal during a water change. It will resume after |
 | blocked: ATO source empty | Your top-up reservoir needs refilling |
 | blocked: tank water level | The Tank Water Level float (Float 2) says the tank is full |
@@ -304,7 +304,7 @@ Drain Only and Fill Only are useful for topping off after maintenance, or for em
 
 ### Water Change Status
 
-Shows the current stage and progress, for example `draining: 45 / 300 s`, `waiting to fill: 12 s left`, or `filling: 88 / 495 s`. If a change has paused it explains why — for example `paused: leak detected` or `paused: reservoir empty (float 1)`. During Maintenance Mode it shows `waiting: maintenance mode`.
+Shows the current stage and progress, for example `draining: 45 / 300 s`, `waiting to fill: 12 s left`, or `filling: 88 / 495 s`. If a change has paused it explains why — for example `paused: reservoir empty (float 1)`. During Maintenance Mode it shows `waiting: maintenance mode`, and during a leak it shows `held: leak detected — resumes after Reset Leak`.
 
 ### Equipment during a water change
 
@@ -320,7 +320,7 @@ When the change finishes, everything goes back to normal by itself. DC 6 can onl
 
 This is available for all four mains outlets, and for DC 6 and DC 8.
 
-> **Automatic safety stops** — A water change pauses by itself if a leak is detected, if the new-water reservoir runs empty, or if the waste container becomes full. Fix the cause, then press Continue.
+> **Automatic safety stops** — A water change pauses by itself if the new-water reservoir runs empty or the waste container becomes full. Fix the cause, then press Continue. A leak holds the change with its pumps off; once you press **Reset Leak** it carries on from where it was.
 
 ---
 
@@ -330,7 +330,7 @@ If your new-water reservoir is plumbed to a supply, the controller can refill it
 
 Before this can run, three things must be true:
 
-1. **Float 2 Role** is set to **Reservoir Full** (in Settings).
+1. **Float 2 Enabled** is on and **Float 2 Role** is set to **Reservoir Full** (in Settings).
 2. **DC 4 Role** is set to **Refill Solenoid** (in the DC 4 section).
 3. No leak is detected.
 
@@ -350,6 +350,12 @@ Each float switches **OFF when its condition is met** — so a float assigned to
 
 A disconnected or failed float also reads OFF, which the controller treats the same way: as though the condition *is* met. That is deliberate. A float that comes loose is assumed to be reporting an empty reservoir, a full waste container or a tank at its full level, so the controller stops rather than carrying on with a sensor it cannot trust. If a process keeps stopping for no obvious reason, check that float's wiring before changing any settings.
 
+### Disabling a float
+
+Each float has a **Float 1 Enabled** / **Float 2 Enabled** switch in Settings. Switch it off to make the controller ignore that float completely. It will not stop, hold or start anything, whatever its role. Its role is shown as **Disabled** in Status & Sensors, though its live reading is still displayed. Your chosen role is kept, so switching the float back on restores it exactly.
+
+Anything that cannot work without the float will refuse to start while it is disabled. Reservoir Fill needs Float 2, and ATO Fill needs Float 1. Use this when a float is faulty or not fitted, rather than leaving a role set on an unplugged float.
+
 ### Float 1 options
 
 | Role | What it does |
@@ -366,7 +372,7 @@ A disconnected or failed float also reads OFF, which the controller treats the s
 | Drainage Full | Stops a water change when the waste container is full |
 | Tank Water Level | Tank level float. With the Optical Level Sensor on, it is a backup high-level cutoff that stops all topping up and filling. With it off, it is the tank level sensor the ATO and water-change fill use |
 
-> **Important** — Only choose a role for a float that is actually connected. If you set a role for a float that is not wired in, the controller may think the reservoir is empty or the tank is full and refuse to run.
+> **Important** — Only choose a role for a float that is actually connected. If you set a role for a float that is not wired in, the controller may think the reservoir is empty or the tank is full and refuse to run. If a float is not fitted, switch it off with its Enabled switch.
 
 ---
 
@@ -389,10 +395,22 @@ Calibration tells the controller how fast your pump delivers liquid, so it can c
 
 ### Setting a daily dose
 
-1. Set the pump's **Volume** in millilitres.
+1. Set the pump's **Volume** in millilitres. You can enter up to three decimal places, for example `0.125`.
 2. Set its **Time** — when it should dose each day.
 
-The controller works out the run time itself. Each pump doses once per day, and the daily record resets at midnight.
+The controller works out the run time itself, to the nearest millisecond. **Rate (mL/s)** also accepts three decimal places, so calibrate carefully when dosing small volumes. A single dose is limited to 300 seconds of run time.
+
+Each pump doses once per day, and the daily record resets at midnight.
+
+### Tracking how much is left
+
+Each pump's section has three items for keeping track of its container:
+
+- **Refill Volume** — how much a full container holds, in mL.
+- **Dose Remaining** — how much is left. Every dose, scheduled or Dose Now, is taken off this. If a dose is stopped early, only the amount actually pumped is taken off. Dose Remaining is kept through restarts and power cuts. You can also type in a value to correct it.
+- **Refill Dose** — press after refilling the container. It sets Dose Remaining back to the Refill Volume.
+
+Flush/Run is not counted, because the liquid usually goes back into the container or into a measuring cylinder. Dose Remaining never goes below 0, and dosing does not stop when it reaches 0.
 
 ### Other dosing buttons
 
@@ -447,11 +465,26 @@ Switch on **Maintenance Mode** (in the Maintenance section near the top of the p
 
 Maintenance Mode stays on after a power cut, so equipment you switched off does not come back on by surprise. Remember to switch it off when you are finished.
 
+### Leak lockout
+
+If the leak detector gets wet, the controller immediately:
+
+- switches off **every** mains outlet (AC 1 – AC 4) and **every** low-voltage output (DC 1 – DC 8), and stops any dose or flush in progress, and
+- keeps them all off, even if you switch something on by hand, until you press **Reset Leak**.
+
+**Leak Status** (in Status & Sensors, under the Leak Detector reading) shows `LEAK — all outputs off. Press Reset Leak` while this is in force. The lockout survives a power cut.
+
+Find and fix the leak and dry the sensor, then press **Reset Leak** in Status & Sensors. Everything goes back to how it was before the leak. Outlets return to their modes, schedules and Manual settings. CO2, the fan and the ATO resume. A water change, reservoir fill or ATO fill that was running carries on from where it was held.
+
+For 3 seconds after a reset, Leak Status shows `re-arming (3 s cooldown)` and the detector is ignored. If the sensor is still wet after that, the lockout trips again straight away.
+
+Doses scheduled while the lockout is in force are skipped, not made up later. If a dose was stopped by the leak, only the amount actually pumped is taken off Dose Remaining.
+
 ---
 
 ## 12. Settings
 
-The Settings section holds the optical level sensor switch and the float roles. Below it, each mains outlet (AC 1 – AC 4) and low-voltage output (DC 3 – DC 8) has its own section holding everything for that output: its on/off switch, label, mode or role, schedule, WC Action and Maintenance Action. These are the things you set once during installation and rarely touch again.
+The Settings section holds the optical level sensor switch, the float enable switches and the float roles. Below it, each mains outlet (AC 1 – AC 4) and low-voltage output (DC 3 – DC 8) has its own section holding everything for that output: its on/off switch, label, mode or role, schedule, WC Action and Maintenance Action. These are the things you set once during installation and rarely touch again.
 
 ### Firmware updates
 
@@ -513,14 +546,17 @@ DC 3 is always a dosing pump, so it has a label but no role.
 ### A water change stopped part way
 
 - Read **Water Change Status** — it shows whether it is waiting, filling, or paused.
-- If paused for a leak, reservoir or drainage container, fix the cause and press Continue.
+- If paused for a reservoir or drainage container, fix the cause and press Continue.
+- If it says `held: leak detected`, fix the leak and press **Reset Leak**. The change then carries on by itself.
 - To abandon it entirely, press Cancel. You can then start a fresh change.
 
 ### A process will not start
 
 Most often another run is still active. Press Cancel for that process, then start it again.
 
-It can also be a role. Automatic reservoir filling needs DC 4 set to Refill Solenoid and Float 2 to Reservoir Full; ATO Fill needs DC 8 set to ATO Fill and Float 1 to ATO Full. Check these in the Settings section.
+It can also be a role. Automatic reservoir filling needs DC 4 set to Refill Solenoid and Float 2 enabled and set to Reservoir Full; ATO Fill needs DC 8 set to ATO Fill and Float 1 enabled and set to ATO Full. Check these in the Settings section.
+
+Nothing starts during a leak lockout. Check **Leak Status** and press **Reset Leak** once the leak is fixed.
 
 ### A doser section says "Not in Use"
 
@@ -538,7 +574,7 @@ Recalibrate that pump using the steps in section 10. Tubing stiffens with age an
 
 The controller restarts by itself and reconnects to your WiFi. All your settings are kept. Equipment on AC 2 and AC 4 keeps running while it restarts. If a water change was running when the power failed, it restarts in a paused state so the tank is never left part-drained without you knowing — check Water Change Status and press Continue or Cancel.
 
-> **Leak detected** — If the leak detector triggers, the controller stops all water movement immediately and refuses to start new water changes or top-ups. Find and fix the leak, dry the sensor, then press Continue on whichever process was interrupted.
+> **Leak detected** — If the leak detector triggers, the controller switches every outlet and output off immediately and keeps them off. Find and fix the leak, dry the sensor, then press **Reset Leak**. Everything resumes as it was before the leak. See *Leak lockout* in section 11.
 
 ---
 
@@ -554,8 +590,11 @@ The controller restarts by itself and reconnects to your WiFi. All your settings
 | Reservoir Fill Max Runtime | 300 s | 5 – 3600 s |
 | Water Change Drain Time | 300 s | 60 – 3600 s |
 | Water Change Fill Ratio | 1.5 | 0.5 – 5.0 |
-| Doser volume | 5 mL | 0 – 500 mL |
-| Doser rate | 1.6 mL/s | 0.05 – 20 mL/s |
+| Doser volume | 5 mL | 0 – 500 mL, 0.001 steps |
+| Doser rate | 1.6 mL/s | 0.001 – 20 mL/s, 0.001 steps |
+| Doser refill volume | 500 mL | 0 – 20000 mL |
+| Dose Remaining | 0 mL | 0 – 20000 mL |
+| Leak re-arm after Reset Leak | 3 s | Fixed |
 | Flush / calibration time (per doser) | 10 s | 1 – 60 s |
 
 *Access point name: **Tank Controller** · Password: **tankcontroller** · Setup address: **192.168.4.1***
