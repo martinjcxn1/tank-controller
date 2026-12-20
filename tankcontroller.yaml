@@ -3007,7 +3007,7 @@ interval:
             bool fn = (r == "Cooling Fan");
             if (fn != id(dc5_prev_fn)) {
               id(dc5_prev_fn) = fn;
-              id(dc_out5).turn_off();
+              id(stop_doser)->execute(5);   // also cancels a pending dose timer
               ESP_LOGW("dc5", "Role changed to %s — output switched off", r.c_str());
             }
             if (r == "Cooling Fan") {
@@ -3033,7 +3033,7 @@ interval:
             bool fn = (r == "CO2");
             if (fn != id(dc6_prev_fn)) {
               id(dc6_prev_fn) = fn;
-              id(dc_out6).turn_off();
+              id(stop_doser)->execute(6);   // also cancels a pending dose timer
               ESP_LOGW("dc6", "Role changed to %s — output switched off", r.c_str());
             }
             if (r == "CO2") {
@@ -3065,7 +3065,7 @@ interval:
             bool fn = (r == "ATO");
             if (fn != id(dc7_prev_fn)) {
               id(dc7_prev_fn) = fn;
-              id(dc_out7).turn_off();
+              id(stop_doser)->execute(7);   // also cancels a pending dose timer
               id(ato_running) = false;
               ESP_LOGW("dc7", "Role changed to %s — output switched off", r.c_str());
             }
@@ -3168,6 +3168,9 @@ interval:
           {
             std::string r = id(dc_8_role).current_option();
             if (r == "ATO Fill") {
+              // Switched away from Doser mid-dose: cancel the dose's off-timer
+              // (so it can't later close the valve) and credit back the unrun part.
+              if (id(dose_end_ms)[8] != 0) id(stop_doser)->execute(8);
               // Solenoid closed unless a scheduled ATO run is active (driven below).
               if (!id(as_active)) id(dc_out8).turn_off();
             } else if (r == "Doser") {
@@ -3200,6 +3203,9 @@ interval:
                 }
               }
             } else if (r4 == "Refill Solenoid") {
+              // Switched away from Doser mid-dose: cancel the dose's off-timer
+              // and credit back the unrun part (same as DC8 above).
+              if (id(dose_end_ms)[4] != 0) id(stop_doser)->execute(4);
               // Solenoid closed unless a reservoir fill is running (driven below).
               if (!id(rf_active)) id(dc_out4).turn_off();
             }
